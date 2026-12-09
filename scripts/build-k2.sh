@@ -55,11 +55,12 @@ done
 [ -f "$BOARD_SRC/$TEMPLATE.config" ] || die "缺少模板 $TEMPLATE.config"
 sed 's/\r$//' "$BOARD_SRC/$TEMPLATE.config" > "$TEMPLATE_DIR/$TEMPLATE.config"
 cp -f "$TEMPLATE_DIR/$TEMPLATE.config" "$PADAVAN_DIR/trunk/.config"
-# 工具链要是之前构建过就直接复用，别让 build_firmware.sh 去重编
-if [ -x "$PADAVAN_DIR/toolchain/out/bin/mipsel-linux-uclibc-gcc" ]; then
-    echo "CONFIG_TOOLCHAIN_DIR=$PADAVAN_DIR/toolchain/out" >> "$PADAVAN_DIR/trunk/.config"
-    echo "  工具链复用：$PADAVAN_DIR/toolchain/out"
-fi
+# 必须显式指定工具链输出目录：build_toolchain.sh 里默认值是不可展开的字面量 ${ROOTDIR}/out，
+# 只有 trunk/.config 里的 CONFIG_TOOLCHAIN_DIR 才能把它钉到 toolchain/out（CI 缓存也认这个路径）
+TC_DIR="$PADAVAN_DIR/toolchain/out"
+sed -i '/^CONFIG_TOOLCHAIN_DIR=/d' "$PADAVAN_DIR/trunk/.config"
+echo "CONFIG_TOOLCHAIN_DIR=$TC_DIR" >> "$PADAVAN_DIR/trunk/.config"
+echo "  工具链目录：$TC_DIR"
 
 # ---------------------------------------------------------------- 2. 补丁（幂等）
 say "应用功能补丁"
@@ -98,6 +99,7 @@ if [ ! -x "$GCC" ]; then
 else
     echo "  命中缓存"
 fi
+[ -x "$GCC" ] || { tail -40 "$LOG_DIR/toolchain.log" 2>/dev/null; die "工具链没有产出 gcc：$GCC"; }
 "$GCC" --version | head -1
 
 # ---------------------------------------------------------------- 4. 编译
