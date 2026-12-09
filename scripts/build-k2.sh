@@ -61,6 +61,13 @@ TC_DIR="$PADAVAN_DIR/toolchain/out"
 sed -i '/^CONFIG_TOOLCHAIN_DIR=/d' "$PADAVAN_DIR/trunk/.config"
 echo "CONFIG_TOOLCHAIN_DIR=$TC_DIR" >> "$PADAVAN_DIR/trunk/.config"
 echo "  工具链目录：$TC_DIR"
+# ct-ng 的 sample 里写的是 CT_PREFIX_DIR="${CONFIG_TOOLCHAIN_DIR}"，靠环境变量展开不稳，
+# 直接把 sample 改成绝对路径，保证 gcc 落在 toolchain/out/bin
+SAMPLE="$PADAVAN_DIR/toolchain/samples/mipsel-linux-uclibc/crosstool.config"
+if [ -f "$SAMPLE" ]; then
+    sed -i "s|^CT_PREFIX_DIR=.*|CT_PREFIX_DIR=\"$TC_DIR\"|" "$SAMPLE"
+    grep -m1 '^CT_PREFIX_DIR=' "$SAMPLE" | sed 's/^/  sample: /'
+fi
 
 # ---------------------------------------------------------------- 2. 补丁（幂等）
 say "应用功能补丁"
@@ -99,7 +106,18 @@ if [ ! -x "$GCC" ]; then
 else
     echo "  命中缓存"
 fi
-[ -x "$GCC" ] || { tail -40 "$LOG_DIR/toolchain.log" 2>/dev/null; die "工具链没有产出 gcc：$GCC"; }
+if [ ! -x "$GCC" ]; then
+    echo "  警告：toolchain/out/bin 下没有 gcc，回查实际安装位置"
+    found="$(find "$PADAVAN_DIR/toolchain" -maxdepth 5 -type f -name 'mipsel-linux-uclibc-gcc' 2>/dev/null | head -1)"
+    if [ -n "$found" ]; then
+        echo "  实际位置：$found，软链回 toolchain/out"
+        rm -rf "$TC_DIR"
+        ln -sfn "$(cd "$(dirname "$found")/.." && pwd)" "$TC_DIR"
+    else
+        tail -40 "$LOG_DIR/toolchain.log" 2>/dev/null
+        die "工具链没有产出 gcc：$GCC"
+    fi
+fi
 "$GCC" --version | head -1
 
 # ---------------------------------------------------------------- 4. 编译
