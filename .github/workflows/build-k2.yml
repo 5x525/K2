@@ -85,16 +85,13 @@ jobs:
             for f in out/*.trx; do
               echo "- 产物：\`$(basename "$f")\` $(stat -c%s "$f") 字节（上限 7798784）"
             done
-            [ -f out/SHA256SUMS.txt ] && echo "- SHA256：\`$(cut -d' ' -f1 out/SHA256SUMS.txt)\`"
             echo "- 默认 LAN：192.168.123.1 / 密码 admin / 中文界面"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
           name: K2-ng-${{ github.run_number }}
-          path: |
-            out/*.trx
-            out/SHA256SUMS.txt
+          path: out/*.trx
           if-no-files-found: error
 
       - name: Upload logs on failure
@@ -112,6 +109,6 @@ jobs:
         run: |
           set -euo pipefail
           tag="k2-$(date +%Y%m%d)-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" out/*.trx out/SHA256SUMS.txt \
+          gh release create "$tag" out/*.trx \
             --title "K2 padavan-ng $tag" \
             --notes "PHICOMM K2/PSG1218 (MT7620A+MT7612E, 8MB/64MB) padavan-ng 构建：中文界面、LAN 192.168.123.1、时区北京+阿里 NTP、定时重启。首次刷入前在 Breed 备份 Factory(0x40000)。"

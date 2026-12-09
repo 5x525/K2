@@ -24,12 +24,12 @@ git clone https://github.com/nilabsent/padavan-ng.git
 git -C padavan-ng checkout c29b12da69b1593a6e8cf65cd43767fc99bb6386
 
 PADAVAN_DIR=$PWD/padavan-ng bash scripts/build-k2.sh
-# 产物：out/K2-ng-<日期>.trx + out/SHA256SUMS.txt
+# 产物：out/K2-ng-<日期>.trx（只出裸 trx，不再附校验文件）
 ```
 
 首次本地构建要自己编工具链（mipsel-linux-uclibc，约 20-40 分钟）；CI 上有 `actions/cache` 缓存，第二次起直接命中。
 
-推送 `main` 或手动触发 `Build K2 (PSG1218) padavan-ng` 即可，跑完自动发 Release（tag `k2-YYYYMMDD-<run>`），附 trx 与 SHA256。
+推送 `main` 或手动触发 `Build K2 (PSG1218) padavan-ng` 即可，跑完自动发 Release（tag `k2-YYYYMMDD-<run>`），资产只有 trx。
 
 ## 目录
 
@@ -43,7 +43,7 @@ scripts/build-k2.sh            唯一构建入口：板型 → 补丁 → 工具
 
 ## 已内置的默认值
 
-- LAN `192.168.123.1`，DHCP 池 `192.168.123.2 - 192.168.123.244`
+- LAN `192.168.123.1`，DHCP 池 `192.168.123.100 - 192.168.123.156`
 - 时区 `CST-8`，NTP `ntp.aliyun.com` / `ntp1.aliyun.com`
 - 首选语言 `CN`，WebUI 中文
 - 定时重启：系统管理 → 定时重启，`HH:MM` 每天一次，写 crontab（带 `#padavan_timed_reboot` 标记，重复保存不会堆条目）
