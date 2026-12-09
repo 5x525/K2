@@ -1,0 +1,117 @@
+name: Build K2 (PSG1218) padavan-ng
+
+on:
+  workflow_dispatch:
+    inputs:
+      padavan_ref:
+        description: 'nilabsent/padavan-ng 分支或提交（补丁按 c29b12da 制作）'
+        required: false
+        default: c29b12da69b1593a6e8cf65cd43767fc99bb6386
+        type: string
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-k2-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NG_REPO: https://github.com/nilabsent/padavan-ng.git
+  PADAVAN_DIR: ${{ github.workspace }}/padavan-ng
+  OUT_DIR: ${{ github.workspace }}/out
+
+jobs:
+  build:
+    name: K2 / PSG1218 (MT7620A + MT7612E, 8MB)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf automake autopoint cmake bison build-essential flex gawk \
+            gettext git gperf libtool libtool-bin pkg-config fakeroot kmod cpio \
+            texinfo help2man libncurses5-dev zlib1g-dev libsqlite3-dev gcc-multilib \
+            curl dos2unix unzip wget locales libltdl-dev liblzma-dev liblzo2-dev \
+            libgmp3-dev libmpfr-dev libarchive-tools libblkid-dev \
+            ca-certificates zstd python3 vim-common
+          sudo locale-gen --no-purge en_US.UTF-8
+          sudo apt-get clean
+
+      - name: Clone padavan-ng (pinned)
+        run: |
+          set -euo pipefail
+          REF="${{ github.event.inputs.padavan_ref || 'c29b12da69b1593a6e8cf65cd43767fc99bb6386' }}"
+          git clone --depth=1 "${NG_REPO}" "${PADAVAN_DIR}"
+          if git -C "${PADAVAN_DIR}" fetch --depth=1 origin "${REF}" 2>/dev/null; then
+            git -C "${PADAVAN_DIR}" checkout -q FETCH_HEAD
+          else
+            echo "::warning::fetch ${REF} 失败，使用默认分支 HEAD"
+          fi
+          git -C "${PADAVAN_DIR}" log -1 --oneline
+
+      - name: Restore toolchain cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PADAVAN_DIR }}/toolchain/out
+          key: padavan-ng-toolchain-${{ runner.os }}-v2
+
+      - name: Build firmware
+        run: |
+          set -euo pipefail
+          chmod +x scripts/build-k2.sh
+          bash scripts/build-k2.sh 2>&1 | tee build-k2.log
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "## K2 / PSG1218 padavan-ng"
+            echo ""
+            echo "- 上游：\`$(git -C padavan-ng log -1 --oneline 2>/dev/null || echo unknown)\`"
+            shopt -s nullglob
+            for f in out/*.trx; do
+              echo "- 产物：\`$(basename "$f")\` $(stat -c%s "$f") 字节（上限 7798784）"
+            done
+            [ -f out/SHA256SUMS.txt ] && echo "- SHA256：\`$(cut -d' ' -f1 out/SHA256SUMS.txt)\`"
+            echo "- 默认 LAN：192.168.123.1 / 密码 admin / 中文界面"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: K2-ng-${{ github.run_number }}
+          path: |
+            out/*.trx
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ github.run_number }}
+          path: out/logs/
+          if-no-files-found: ignore
+
+      - name: Publish release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="k2-$(date +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" out/*.trx out/SHA256SUMS.txt \
+            --title "K2 padavan-ng $tag" \
+            --notes "PHICOMM K2/PSG1218 (MT7620A+MT7612E, 8MB/64MB) padavan-ng 构建：中文界面、LAN 192.168.123.1、时区北京+阿里 NTP、定时重启。首次刷入前在 Breed 备份 Factory(0x40000)。"

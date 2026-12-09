@@ -1,0 +1,150 @@
+diff --git a/trunk/user/httpd/variables.c b/trunk/user/httpd/variables.c
+index 65c7c7b54..2a0350858 100644
+--- a/trunk/user/httpd/variables.c
++++ b/trunk/user/httpd/variables.c
+@@ -126,6 +126,8 @@
+ 			{"nvram_manual", "", NULL, FALSE},
+ 			{"rstats_stored", "", NULL, FALSE},
+ 			{"stime_stored", "", NULL, FALSE},
++			{"reboot_en", "", NULL, EVM_RESTART_CROND},
++			{"reboot_time", "03:00", NULL, EVM_RESTART_CROND},
+ #if defined (USE_NAND_FLASH)
+ 			{"mtd_rwfs_mount", "", NULL, FALSE},
+ #endif
+diff --git a/trunk/user/rc/services.c b/trunk/user/rc/services.c
+index 10dde75fb..65a372900 100644
+--- a/trunk/user/rc/services.c
++++ b/trunk/user/rc/services.c
+@@ -120,6 +120,9 @@ start_crond(void)
+ 	if (nvram_invmatch("crond_enable", "1"))
+ 		return 1;
+ 
++	/* 按 nvram reboot_en / reboot_time 同步定时重启的 crontab 条目 */
++	system("/sbin/timed_reboot.sh");
++
+ 	if (nvram_match("crond_log", "0"))
+ 		crond_argv[1] = "-d8";
+ 
+diff --git a/trunk/user/scripts/Makefile b/trunk/user/scripts/Makefile
+index e5453f153..c6e25a7e2 100644
+--- a/trunk/user/scripts/Makefile
++++ b/trunk/user/scripts/Makefile
+@@ -28,6 +28,7 @@ endif
+ 	$(ROMFSINST) /etc_ro/mdev.conf
+ 	mkdir -p $(INSTALLDIR)/usr/share/terminfo
+ 	tar -xzf ./terminfo.tar.gz -C $(INSTALLDIR)/usr/share
++	$(ROMFSINST) /sbin/timed_reboot.sh
+ 	$(ROMFSINST) -d storage /usr/share/storage
+ ifneq ($(CONFIG_FIRMWARE_INCLUDE_SSWAN),y)
+ 	rm -rf $(INSTALLDIR)/usr/share/storage/strongswan
+diff --git a/trunk/user/scripts/timed_reboot.sh b/trunk/user/scripts/timed_reboot.sh
+new file mode 100755
+index 000000000..ae196f8ea
+--- /dev/null
++++ b/trunk/user/scripts/timed_reboot.sh
+@@ -0,0 +1,40 @@
++#!/bin/sh
++# 维护“定时重启”计划任务：按 nvram reboot_en / reboot_time 增删 crontab 行
++# Padavan 的 crond 读取 /etc/storage/cron/crontabs/<user>
++PATH=/usr/sbin:/usr/bin:/sbin:/bin
++export PATH
++
++CRON_DIR="/etc/storage/cron/crontabs"
++CRON_FILE="${CRON_DIR}/admin"
++TAG="#padavan_timed_reboot"
++
++mkdir -p "${CRON_DIR}" 2>/dev/null
++[ -f "${CRON_FILE}" ] || : > "${CRON_FILE}"
++
++# 先清掉旧行，保证重复执行不会叠加
++if grep -q "${TAG}" "${CRON_FILE}" 2>/dev/null; then
++	sed -i "/${TAG}/d" "${CRON_FILE}"
++fi
++
++if [ "$(nvram get reboot_en)" = "1" ]; then
++	t="$(nvram get reboot_time)"
++	case "${t}" in
++		[0-2][0-9]:[0-5][0-9]) ;;
++		*)
++			echo "timed_reboot: invalid reboot_time \"${t}\""
++			exit 0
++			;;
++	esac
++
++	h="${t%%:*}"
++	m="${t##*:}"
++	h="${h#0}"
++	m="${m#0}"
++	[ -z "${h}" ] && h=0
++	[ -z "${m}" ] && m=0
++
++	echo "${m} ${h} * * * /sbin/reboot >/dev/null 2>&1 ${TAG}" >> "${CRON_FILE}"
++	[ -z "$(nvram get crond_enable)" ] && nvram set crond_enable=1
++fi
++
++exit 0
+diff --git a/trunk/user/www/dict/EN.footer b/trunk/user/www/dict/EN.footer
+index 66aeecc8e..d5b306ba7 100644
+--- a/trunk/user/www/dict/EN.footer
++++ b/trunk/user/www/dict/EN.footer
+@@ -1868,3 +1868,8 @@ period_days=days
+ period_week=week
+ period_weeks=weeks
+ Service_Proxy_Info=A proxy server is an intermediate server in computer networks acting as an intermediary between a client application and a target internet resource. It enables traffic management, hiding the client's IP address, and performing data caching or filtering.
++Adm_System_reboot=Timed Reboot
++Adm_System_reboot_en=Enable Timed Reboot
++Adm_System_reboot_time=Reboot Time
++Adm_System_reboot_hint=(24-hour clock, HH:MM)
++Adm_System_reboot_invalid=Reboot time must be in HH:MM format
+diff --git a/trunk/user/www/n56u_ribbon_fixed/Advanced_System_Content.asp b/trunk/user/www/n56u_ribbon_fixed/Advanced_System_Content.asp
+index 7e8c4f395..396ec5fdf 100644
+--- a/trunk/user/www/n56u_ribbon_fixed/Advanced_System_Content.asp
++++ b/trunk/user/www/n56u_ribbon_fixed/Advanced_System_Content.asp
+@@ -44,6 +44,9 @@ function initial(){
+ 
+ 	document.form.http_passwd2.value = "";
+ 
++	if(document.form.reboot_time.value == "")
++		document.form.reboot_time.value = "03:00";
++
+ 	if (login_safe()){
+ 		showhide_div('row_user', 1);
+ 		showhide_div('row_pass1', 1);
+@@ -108,6 +111,13 @@ function validForm(){
+ 	if(!validate_range(document.form.log_port, 1, 65535))
+ 		return false;
+ 
++	var reboot_re = new RegExp("^[0-2][0-9]:[0-5][0-9]$");
++	if(!reboot_re.test(document.form.reboot_time.value)){
++		alert("<#Adm_System_reboot_invalid#>");
++		document.form.reboot_time.focus();
++		return false;
++	}
++
+ 	if(document.form.http_passwd2.value.length > 0)
+ 		alert("<#File_Pop_content_alert_desc10#>");
+ 
+@@ -432,6 +442,23 @@ function ntpSyncNow(){
+                                                 </div>
+                                             </td>
+                                         </tr>
++                                        <tr>
++                                            <th colspan="2" style="background-color: #E3E3E3;"><#Adm_System_reboot#></th>
++                                        </tr>
++                                        <tr>
++                                            <th><#Adm_System_reboot_en#></th>
++                                            <td>
++                                                <input type="radio" name="reboot_en" class="input" value="1" <% nvram_match_x("General", "reboot_en", "1", "checked"); %>/><#checkbox_Yes#>
++                                                <input type="radio" name="reboot_en" class="input" value="0" <% nvram_match_x("General", "reboot_en", "0", "checked"); %>/><#checkbox_No#>
++                                            </td>
++                                        </tr>
++                                        <tr>
++                                            <th><#Adm_System_reboot_time#></th>
++                                            <td>
++                                                <input type="text" maxlength="5" class="input" size="5" style="width: 60px" name="reboot_time" value="<% nvram_get_x("General", "reboot_time"); %>" />
++                                                &nbsp;<#Adm_System_reboot_hint#>
++                                            </td>
++                                        </tr>
+                                     </table>
+ 
+                                     <table class="table">
