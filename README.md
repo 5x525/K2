@@ -1,6 +1,6 @@
 # K2 —— PHICOMM K2（PSG1218）padavan-ng 固件
 
-给斐讯 K2 编 padavan-ng（Linux 3.4.x / MT7620A + MT7612E）的构建仓库，配置按 8MB flash + 64MB RAM 裁剪，刷完即中文界面、`192.168.123.1`、北京时间、定时重启。
+给斐讯 K2 编 padavan-ng（Linux 3.4.x / MT7620A + MT7612E）的构建仓库，配置按 8MB flash + 64MB RAM 裁剪，刷完即中文界面、`192.168.123.1`、北京时间、定时重启、默认关闭硬件 NAT 并启用 zram。
 
 ## 硬件
 
@@ -38,6 +38,7 @@ bases/PSG1218/psg1218.config   固件功能开关（8MB 裁剪后的配置）
 patches/0001-webui-chinese.patch   中文界面（CN.dict + 语言表 + www/Makefile）
 patches/0002-defaults-cn.patch     默认 LAN 192.168.123.1、CST-8、阿里 NTP、默认中文
 patches/0003-timed-reboot.patch    定时重启（WebUI 系统管理页 + cron）
+patches/0004-hw-nat-off-zram-on.patch  默认关硬件 NAT（hw_nat_mode=2）+ 开 zram（zram_enable=1、内核 CONFIG_ZRAM=m）
 scripts/build-k2.sh            唯一构建入口：板型 → 补丁 → 工具链 → 编译 → 收产物
 ```
 
@@ -47,6 +48,8 @@ scripts/build-k2.sh            唯一构建入口：板型 → 补丁 → 工具
 - 时区 `CST-8`，NTP `ntp.aliyun.com` / `ntp1.aliyun.com`
 - 首选语言 `CN`，WebUI 中文
 - 定时重启：系统管理 → 定时重启，`HH:MM` 每天一次，写 crontab（带 `#padavan_timed_reboot` 标记，重复保存不会堆条目）
+- 硬件 NAT 默认关闭：`hw_nat_mode=2`，走 Linux 软件 NAT
+- zram 默认启用：`zram_enable=1`（25% RAM），开机自动建 `/dev/zram0` 并 `swapon -p 32767`
 
 ## 端口映射
 
@@ -54,5 +57,11 @@ scripts/build-k2.sh            唯一构建入口：板型 → 补丁 → 工具
 
 ## 功能取舍
 
-带：IPv6、中文界面、Dropbear SSH、dnsmasq regex、厂商图标。
+带：IPv6、中文界面、Dropbear SSH、dnsmasq regex、厂商图标、zram（LZO 压缩交换）。
 不带：HTTPS/Curl/OpenSSL 命令行、OpenVPN/AmneziaWG/WireGuard、Stubby/DoH/DNSCrypt、ipset、zapret、ZeroTier、tcpdump、xUPNPd —— 这些单件 0.3-2MB，8MB flash 塞不下。需要某个就打开对应 `CONFIG_FIRMWARE_INCLUDE_*`，同时关掉等价的体积项，注意 `scripts/build-k2.sh` 末尾会卡尺寸。
+
+## 硬件 NAT 与 zram
+
+- **`hw_nat_mode=2`（Disable (Slow)）**：关掉 MT7620 的硬件 NAT / FoE offload，改走 Linux 软件 NAT。K2 的 `mtk_esw` 硬 NAT 在长时间大流量下有死锁案例，表现是 LAN 全断、DHCP 与 WebUI 同时失联、只能断电重启。关掉后 CPU 占用略升，百兆口无感，稳定性优先。
+- **`zram_enable=1`**：用户态由 `CONFIG_FIRMWARE_INCLUDE_ZRAM=y` 打开（本仓库模板已从注释状态改为启用，经 `cflags.mk` 注入 `-DSUPPORT_ZRAM`），`start_services_once()` 里 `start_zram()` 会 `module_smart_load("zram", "num_devices=1")`、按 `totalram/4` 给 `/dev/zram0` 设 disksize、`mkswap` 后 `swapon -p 32767`。内核侧需要 `CONFIG_ZSMALLOC=y` + `CONFIG_ZRAM=m`（`patches/0004` 补上，上游 PSG1218 内核配置原本没有 zram）。
+- 想恢复厂商行为：WebUI「系统管理 → 系统设置」里把硬件加速调回 `Offload TCP/UDP for LAN/WLAN`、zram 设为禁用，或在 SSH 里 `nvram set hw_nat_mode=4 && nvram set zram_enable=0 && nvram commit && reboot`。
